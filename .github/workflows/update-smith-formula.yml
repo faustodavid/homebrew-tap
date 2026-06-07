@@ -1,0 +1,119 @@
+name: Update Smith Formula
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Smith release tag to pin"
+        required: true
+        type: string
+      revision:
+        description: "Optional release commit SHA to verify against the tag"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-smith-formula-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  update-smith-formula:
+    runs-on: macos-latest
+    steps:
+      - name: Resolve release pin
+        id: release
+        env:
+          DISPATCH_TAG: ${{ inputs.tag }}
+          DISPATCH_REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${DISPATCH_TAG}" =~ ^v[0-9A-Za-z][0-9A-Za-z._-]*$ ]]; then
+            echo "::error::Release tag must start with v and contain only letters, numbers, dots, underscores, and hyphens."
+            exit 1
+          fi
+          if [[ -n "${DISPATCH_REVISION}" && ! "${DISPATCH_REVISION}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Revision override must be a 40-character lowercase git SHA."
+            exit 1
+          fi
+          echo "tag=${DISPATCH_TAG}" >> "$GITHUB_OUTPUT"
+          echo "revision=${DISPATCH_REVISION}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+
+      - name: Checkout Smith release
+        uses: actions/checkout@v4
+        with:
+          repository: faustodavid/smith
+          ref: ${{ steps.release.outputs.tag }}
+          path: smith-release
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve Smith release metadata
+        id: metadata
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          REVISION_OVERRIDE: ${{ steps.release.outputs.revision }}
+        run: |
+          set -euo pipefail
+          resolved_revision="$(git -C smith-release rev-parse HEAD)"
+          if [[ -n "${REVISION_OVERRIDE}" && "${REVISION_OVERRIDE}" != "${resolved_revision}" ]]; then
+            echo "::error::Revision override ${REVISION_OVERRIDE} does not match ${RELEASE_TAG} at ${resolved_revision}."
+            exit 1
+          fi
+          python smith-release/scripts/update_homebrew_formula.py \
+            --pyproject smith-release/pyproject.toml \
+            --tag "${RELEASE_TAG}" \
+            --check-release-tag
+          echo "revision=${resolved_revision}" >> "$GITHUB_OUTPUT"
+
+      - name: Update formula pin
+        id: formula
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_REVISION: ${{ steps.metadata.outputs.revision }}
+        run: |
+          set -euo pipefail
+          python smith-release/scripts/update_homebrew_formula.py \
+            --pyproject smith-release/pyproject.toml \
+            --formula Formula/smith.rb \
+            --tag "${RELEASE_TAG}" \
+            --revision "${RELEASE_REVISION}"
+          if git diff --quiet -- Formula/smith.rb; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Validate formula syntax
+        run: ruby -c Formula/smith.rb
+
+      - name: Validate formula with Homebrew
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          set -euo pipefail
+          brew tap-new smith/ci
+          cp Formula/smith.rb "$(brew --repo smith/ci)/Formula/smith.rb"
+          brew audit --strict --formula smith/ci/smith
+          brew install --build-from-source smith/ci/smith
+          brew test smith/ci/smith
+
+      - name: Commit formula update
+        if: ${{ steps.formula.outputs.changed == 'true' }}
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/smith.rb
+          git commit -m "Update smith formula for ${RELEASE_TAG}"
+          git push
+
+      - name: Report current formula
+        if: ${{ steps.formula.outputs.changed == 'false' }}
+        run: echo "Formula is already current for ${{ steps.release.outputs.tag }}."
