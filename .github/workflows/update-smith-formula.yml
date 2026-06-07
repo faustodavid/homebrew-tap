@@ -88,6 +88,7 @@ jobs:
             brew tap-new smith/ci
             ci_tap="$(brew --repo smith/ci)"
           fi
+          mkdir -p "${ci_tap}/Formula"
           cp Formula/smith.rb "${ci_tap}/Formula/smith.rb"
           brew update-python-resources smith/ci/smith \
             --extra-packages setuptools,packaging,wheel,flit-core,cython,pathspec,pluggy,trove-classifiers,hatchling,setuptools-scm,vcs-versioning,hatch-vcs \
@@ -147,6 +148,7 @@ jobs:
             brew tap-new smith/ci
             ci_tap="$(brew --repo smith/ci)"
           fi
+          mkdir -p "${ci_tap}/Formula"
           cp Formula/smith.rb "${ci_tap}/Formula/smith.rb"
           brew audit --strict --formula smith/ci/smith
           brew install --build-from-source smith/ci/smith
