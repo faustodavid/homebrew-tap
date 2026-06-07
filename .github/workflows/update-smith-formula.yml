@@ -70,7 +70,7 @@ jobs:
             --check-release-tag
           echo "revision=${resolved_revision}" >> "$GITHUB_OUTPUT"
 
-      - name: Update formula pin
+      - name: Update formula pin and resources
         id: formula
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
@@ -82,6 +82,52 @@ jobs:
             --formula Formula/smith.rb \
             --tag "${RELEASE_TAG}" \
             --revision "${RELEASE_REVISION}"
+
+          ci_tap="$(brew --repo smith/ci 2>/dev/null || true)"
+          if [[ -z "${ci_tap}" ]]; then
+            brew tap-new smith/ci
+            ci_tap="$(brew --repo smith/ci)"
+          fi
+          cp Formula/smith.rb "${ci_tap}/Formula/smith.rb"
+          brew update-python-resources smith/ci/smith \
+            --extra-packages setuptools,packaging,wheel,flit-core,cython,pathspec,pluggy,trove-classifiers,hatchling,setuptools-scm,vcs-versioning,hatch-vcs \
+            --exclude-packages cryptography,cffi,pycparser
+          cp "${ci_tap}/Formula/smith.rb" Formula/smith.rb
+
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          formula = Path("Formula/smith.rb")
+          text = formula.read_text(encoding="utf-8")
+          bootstrap_resources = """\
+              bootstrap_resources = %w[
+                setuptools
+                flit-core
+                packaging
+                wheel
+                cython
+                pathspec
+                pluggy
+                trove-classifiers
+                hatchling
+                vcs-versioning
+                setuptools-scm
+                hatch-vcs
+              ]"""
+          updated, count = re.subn(
+              r"    bootstrap_resources = %w\[\n(?:      .+\n)+    \]",
+              bootstrap_resources.rstrip(),
+              text,
+              count=1,
+          )
+          if count != 1:
+              print("could not update bootstrap_resources in Formula/smith.rb", file=sys.stderr)
+              raise SystemExit(1)
+          formula.write_text(updated, encoding="utf-8")
+          PY
+
           if git diff --quiet -- Formula/smith.rb; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -96,8 +142,12 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
           set -euo pipefail
-          brew tap-new smith/ci
-          cp Formula/smith.rb "$(brew --repo smith/ci)/Formula/smith.rb"
+          ci_tap="$(brew --repo smith/ci 2>/dev/null || true)"
+          if [[ -z "${ci_tap}" ]]; then
+            brew tap-new smith/ci
+            ci_tap="$(brew --repo smith/ci)"
+          fi
+          cp Formula/smith.rb "${ci_tap}/Formula/smith.rb"
           brew audit --strict --formula smith/ci/smith
           brew install --build-from-source smith/ci/smith
           brew test smith/ci/smith
