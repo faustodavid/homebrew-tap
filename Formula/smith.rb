@@ -6,9 +6,8 @@ class Smith < Formula
 
   desc "Read-only source-of-truth investigation CLI for AI agents"
   homepage "https://github.com/faustodavid/smith"
-  url "https://github.com/faustodavid/smith.git",
-      tag:      "v0.1.2",
-      revision: "ad4bac1fb06b7d82ff3f084f36bb54defea6e186"
+  url "https://github.com/faustodavid/smith/archive/refs/tags/v0.1.3.tar.gz"
+  sha256 "04845d9b99f36617cac0a96979efb19c7a539d2f8dafc5bd134dbce403af2c24"
   license "MIT"
   head "https://github.com/faustodavid/smith.git", branch: "main"
 
