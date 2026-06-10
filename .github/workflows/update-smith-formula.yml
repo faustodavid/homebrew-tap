@@ -77,11 +77,16 @@ jobs:
           RELEASE_REVISION: ${{ steps.metadata.outputs.revision }}
         run: |
           set -euo pipefail
+          tarball_url="https://github.com/faustodavid/smith/archive/refs/tags/${RELEASE_TAG}.tar.gz"
+          tarball_sha256="$(curl --fail --silent --show-error --location "${tarball_url}" | shasum -a 256 | awk '{print $1}')"
+
           python smith-release/scripts/update_homebrew_formula.py \
             --pyproject smith-release/pyproject.toml \
             --formula Formula/smith.rb \
             --tag "${RELEASE_TAG}" \
-            --revision "${RELEASE_REVISION}"
+            --sha256 "${tarball_sha256}"
+
+          extra_packages="$(python smith-release/scripts/update_homebrew_formula.py --print-extra-packages)"
 
           ci_tap="$(brew --repo smith/ci 2>/dev/null || true)"
           if [[ -z "${ci_tap}" ]]; then
@@ -91,43 +96,13 @@ jobs:
           mkdir -p "${ci_tap}/Formula"
           cp Formula/smith.rb "${ci_tap}/Formula/smith.rb"
           brew update-python-resources smith/ci/smith \
-            --extra-packages setuptools,packaging,wheel,flit-core,cython,pathspec,pluggy,trove-classifiers,hatchling,setuptools-scm,vcs-versioning,hatch-vcs \
+            --extra-packages "${extra_packages}" \
             --exclude-packages cryptography,cffi,pycparser
           cp "${ci_tap}/Formula/smith.rb" Formula/smith.rb
 
-          python - <<'PY'
-          from pathlib import Path
-          import re
-          import sys
-
-          formula = Path("Formula/smith.rb")
-          text = formula.read_text(encoding="utf-8")
-          bootstrap_resources = """\
-              bootstrap_resources = %w[
-                setuptools
-                flit-core
-                packaging
-                wheel
-                cython
-                pathspec
-                pluggy
-                trove-classifiers
-                hatchling
-                vcs-versioning
-                setuptools-scm
-                hatch-vcs
-              ]"""
-          updated, count = re.subn(
-              r"    bootstrap_resources = %w\[\n(?:      .+\n)+    \]",
-              bootstrap_resources.rstrip(),
-              text,
-              count=1,
-          )
-          if count != 1:
-              print("could not update bootstrap_resources in Formula/smith.rb", file=sys.stderr)
-              raise SystemExit(1)
-          formula.write_text(updated, encoding="utf-8")
-          PY
+          python smith-release/scripts/update_homebrew_formula.py \
+            --formula Formula/smith.rb \
+            --sync-bootstrap-resources
 
           if git diff --quiet -- Formula/smith.rb; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
