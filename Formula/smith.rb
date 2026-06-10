@@ -14,7 +14,6 @@ class Smith < Formula
 
   depends_on "pkgconf" => :build
   depends_on "cryptography"
-  depends_on "libffi"
   depends_on "libyaml"
   depends_on "python@3.14"
   depends_on "ripgrep"
@@ -196,25 +195,6 @@ class Smith < Formula
     venv.pip_install resources.reject { |r| bootstrap_resources.include?(r.name) }, build_isolation: false
     venv.pip_install_and_link buildpath, build_isolation: false
     pkgshare.install "skills"
-
-    (bin/"smith-install-skill").write <<~BASH
-      #!/bin/bash
-      set -euo pipefail
-
-      source_dir="#{opt_pkgshare}/skills/smith"
-      target_dir="${SMITH_SKILL_DIR:-$HOME/.agents/skills/smith}"
-
-      if [[ ! -d "$source_dir" ]]; then
-        echo "Smith skill source not found: $source_dir" >&2
-        exit 1
-      fi
-
-      rm -rf "$target_dir"
-      mkdir -p "$(dirname "$target_dir")"
-      ln -s "$source_dir" "$target_dir"
-      echo "Smith skill linked to: $target_dir"
-    BASH
-    chmod 0555, bin/"smith-install-skill"
   end
 
   def caveats
@@ -233,9 +213,12 @@ class Smith < Formula
     assert_match "usage:", shell_output("#{bin}/smith --help")
     assert_path_exists pkgshare/"skills/smith/SKILL.md"
 
+    system libexec/"bin/python", "-c", "import cryptography"
+    assert_match "True", shell_output("#{libexec}/bin/python -c 'import yaml; print(yaml.__with_libyaml__)'")
+
     skill_dir = testpath/"skills/smith"
     with_env("SMITH_SKILL_DIR" => skill_dir.to_s) do
-      assert_match "Smith skill linked to:", shell_output(bin/"smith-install-skill")
+      assert_match "Smith skill linked to:", shell_output("#{bin}/smith skill sync")
     end
     assert_predicate skill_dir, :symlink?
     assert_path_exists skill_dir/"SKILL.md"
